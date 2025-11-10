@@ -1,0 +1,124 @@
+#!/bin/bash
+set -e 
+
+
+NEW_GENESIS_FILE="$HOME/cometbftconfig/genesis.json"
+
+
+ABCI_APP_PATH="/root/abci-app"
+COMETBFT_BIN_PATH="/root/go/bin/cometbft"
+ABCI_LOG_FILE="/root/abci.log"
+COMETBFT_LOG_FILE="/root/cometbft.log"
+ABCI_STATE_DB_PATH="/root/abci/state.db"
+COMETBFT_GENESIS_PATH="/root/.cometbft/config/genesis.json"
+
+# Dynamic Peering Logic 
+# PEER_LIST=(
+#   "0967d406443fc828f3d66bf99638601ceaa74b8a@10.0.1.11:2656"
+#   "8225cc87c8d79ded82ccaca82d778171f4ec5fb2@10.0.1.12:2656"
+#   "d90fdccf333b9b1b92c43269e5675b153987b47b@10.0.1.13:2656"
+#   "f557dd3465809050f6d0acaac928178f6124d5a9@10.0.1.14:2656"
+#   "9309ba327cf2612c293fb1bf4462458f5380e123@10.0.1.15:2656"
+#   "300f343984ce5269050e47303c6a989e282e2d7f@10.0.2.11:2656"
+#   "503c71c4aacd6060488abd01f720d367b159ced7@10.0.2.12:2656"
+#   "81d18163199f4c0264a344c70b054c56377292b8@10.0.2.13:2656"
+#   "2d47db6b5c3fda36629acd7f88a1e76ad7379047@10.0.2.14:2656"
+#   "21999781673415c79866ffd46c3d0d2a500e9fab@10.0.2.15:2656"
+# )
+#
+# PEERS_JSON_ARRAY="["
+# for i in "${!PEER_LIST[@]}"; do
+#   PEERS_JSON_ARRAY+="\"${PEER_LIST[$i]}\""
+#   # Add a comma if it's not the last item
+#   if [ $i -lt $((${#PEER_LIST[@]} - 1)) ]; then
+#     PEERS_JSON_ARRAY+=","
+#   fi
+# done
+# PEERS_JSON_ARRAY+="]"
+#
+# # URL-encode the JSON array string
+# # Replaces [ with %5B, " with %22, , with %2C, ] with %5D
+# PEERS_PARAM_ENCODED=$(echo "$PEERS_JSON_ARRAY" | sed 's/\[/%5B/g' | sed 's/\]/%5D/g' | sed 's/"/%22/g' | sed 's/,/%2C/g')
+#
+# DIAL_PEERS_URL="http://127.0.0.1:26657/dial_peers?peers=${PEERS_PARAM_ENCODED}&persistent=true"
+#
+# --- End Dynamic Peering Logic ---
+
+
+
+DIAL_PEERS_URL='http://127.0.0.1:26657/dial_peers?peers=%5B%220967d406443fc828f3d66bf99638601ceaa74b8a@10.0.1.11:2656%22,%228225cc87c8d79ded82ccaca82d778171f4ec5fb2@10.0.1.12:2656%22,%22d90fdccf333b9b1b92c43269e5675b153987b47b@10.0.1.13:2656%22,%22f557dd3465809050f6d0acaac928178f6124d5a9@10.0.1.14:2656%22,%229309ba327cf2612c293fb1bf4462458f5380e123@10.0.1.15:2656%22,%22300f343984ce5269050e47303c6a989e282e2d7f@10.0.2.11:2656%22,%22503c71c4aacd6060488abd01f720d367b159ced7@10.0.2.12:2656%22,%2281d18163199f4c0264a344c70b054c56377292b8@10.0.2.13:2656%22,%222d47db6b5c3fda36629acd7f88a1e76ad7379047@10.0.2.14:2656%22,%2221999781673415c79866ffd46c3d0d2a500e9fab@10.0.2.15:2656%22%5D&persistent=true'
+
+
+NET_INFO_URL='http://127.0.0.1:26657/net_info'
+
+
+
+echo "### Validator Reset Script Starting ###"
+echo "This script must be run on each validator node."
+echo ""
+
+
+echo "Checking for new genesis file at $NEW_GENESIS_FILE..."
+if [ ! -f "$NEW_GENESIS_FILE" ]; then
+  echo "Error: New genesis file not found at $NEW_GENESIS_FILE"
+  echo "Please complete Step 1 & 2 and place the file correctly before running this script."
+  exit 1
+fi
+echo "Found new genesis file. Proceeding with automation."
+echo ""
+
+
+
+echo "--- Step 3: Stopping existing CometBFT and ABCI processes"
+
+pkill -9 -f "$ABCI_APP_PATH" || echo "ABCI process was not running."
+pkill -9 -f "$COMETBFT_BIN_PATH" || echo "CometBFT process was not running."
+echo "Processes stopped."
+echo ""
+
+
+
+echo "--- Step 4: Deleting old ABCI state"
+rm -rf "$ABCI_STATE_DB_PATH"
+echo "state.db removed."
+echo ""
+
+
+
+echo "--- Step 5: Installing new genesis.json file"
+rm -f "$COMETBFT_GENESIS_PATH"
+cp "$NEW_GENESIS_FILE" "$COMETBFT_GENESIS_PATH"
+echo "New genesis.json copied to $COMETBFT_GENESIS_PATH."
+echo ""
+
+
+
+echo "--- Step 6: Resetting and restarting services"
+echo "Starting ABCI in background..."
+nohup "$ABCI_APP_PATH" > "$ABCI_LOG_FILE" 2>&1 &
+
+echo "Resetting CometBFT state..."
+"$COMETBFT_BIN_PATH" unsafe-reset-all
+
+echo "Starting CometBFT node in background"
+nohup "$COMETBFT_BIN_PATH" node > "$COMETBFT_LOG_FILE" 2>&1 &
+
+echo "Services restarting. Waiting 10 seconds for initialization"
+sleep 10
+echo ""
+
+
+
+echo "--- Step 7: Dialing peers"
+curl -s -o /dev/null "$DIAL_PEERS_URL"
+echo "Dial peers API called."
+
+echo "Checking net_info:"
+[cite_start]curl -s "$NET_INFO_URL" [cite: 4]
+echo -e "\n"
+
+echo "--- Step 8: Automation Complete"
+echo "CometBFT is ready to receive transactions."
+echo "You can monitor logs with:"
+echo "tail -f $ABCI_LOG_FILE"
+echo "tail -f $COMETBFT_LOG_FILE"
